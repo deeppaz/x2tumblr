@@ -13,7 +13,7 @@ from gallery_dl import config, extractor
 from gallery_dl.extractor.message import Message
 from gallery_dl.extractor.twitter import TwitterAPI
 
-from tags import pick_tags
+from tags import RiskyContent, pick_tags
 
 X_USER = os.environ.get("X_USER", "miniocular")
 BLOG = os.environ.get("TUMBLR_BLOG", "")
@@ -37,6 +37,7 @@ def load_state():
     state.setdefault("queue", [])     # {tweet_id, url, images:[{url, ext}]}
     state.setdefault("posted", [])    # {tweet_id, tumblr_id}
     state.setdefault("blocked", [])   # add a tweet_id here on a DMCA etc.; it will never be posted
+    state.setdefault("risky", [])     # {tweet_id, url, reason}: rejected by the nudity check, never posted
     state.setdefault("hashes", [])    # perceptual hashes of posted images
     return state
 
@@ -160,6 +161,11 @@ def main():
             continue
         try:
             post_id = post_to_tumblr(item, state)
+        except RiskyContent as e:
+            print(f"skipped, risky content: {item['url']} ({e})")
+            state["risky"].append({"tweet_id": item["tweet_id"], "url": item["url"], "reason": str(e)})
+            state["queue"].pop(0)
+            continue
         except Exception as e:
             print(f"post hatası ({item['tweet_id']}): {e}", file=sys.stderr)
             exit_code = 1  # stays queued and is retried on the next run

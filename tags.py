@@ -1,4 +1,4 @@
-"""Per-post tag selection: Claude looks at the image and proposes candidate tags, then tags that are dead on Tumblr are dropped and the rest are sorted by current activity."""
+"""Per-post safety check and tag selection: Claude looks at the image, rejects nudity / sexual content and proposes candidate tags, then tags that are dead on Tumblr are dropped and the rest are sorted by current activity."""
 import base64
 import io
 import json
@@ -10,7 +10,7 @@ import time
 import requests
 from PIL import Image
 
-# Broad discovery tags. Offered to the model as "use if it fits"; sampled at random when ANTHROPIC_API_KEY is missing.
+# Broad discovery tags. Offered to the model as "use if it fits"; sampled at random when no usable tag is left.
 BROAD_TAGS = [
     "aesthetic", "moodboard", "quotes", "art", "mood", "aesthetic blog", "mood aesthetic", "dark aesthetic",
     "grunge", "soft grunge", "collage", "collage art", "text post", "words", "feelings", "vibes", "art blog",
@@ -26,7 +26,21 @@ DEAD_AFTER_H = 24 * 30  # a tag whose newest post is older than this has no audi
 MODEL = os.environ.get("TAG_MODEL") or "claude-sonnet-5-5"  # the workflow passes an empty string when the variable is unset
 
 PROMPT = f"""These images are one Tumblr post on an aesthetic / moodboard blog that reposts curated images.
-Pick the tags that will get this exact post discovered by people who would enjoy it.
+
+First decide whether the post is too explicit to publish. Set "risky" to true if any photographed person
+(also as one part of a collage) matches at least one of these:
+- bare nipples, buttocks or genitals are visible
+- the body is evidently nude, for example a bare back running down to the hips or buttocks, even if it is
+  cropped, turned away, in shadow, or partly covered by a collage element
+- the person wears only a thong, panties or lingerie on the lower body, or underwear is being pulled down
+- a sexual act is shown
+Pornographic drawings or text are risky too.
+Everything milder is false, however suggestive: cleavage, a bra or low-cut top, bare shoulders or upper chest without
+nipples, lollipops, tongues, chokers, kissing, swimwear at the beach, nudity in classical paintings and sculptures,
+swearing, and jokes or quotes about sex. The audience likes edgy posts; do not reject one for its mood alone.
+Give the deciding detail in "risk_reason" in a few words (empty if not risky).
+
+Then pick the tags that will get this exact post discovered by people who would enjoy it.
 
 Return up to {CANDIDATES} tags, best first, written the way Tumblr users type them: lowercase, spaces allowed, no '#'.
 Cover what is actually in the image:
@@ -43,10 +57,18 @@ The blog owner did not make these images, so never use authorship tags such as "
 
 SCHEMA = {
     "type": "object",
-    "properties": {"tags": {"type": "array", "items": {"type": "string"}}},
-    "required": ["tags"],
+    "properties": {
+        "risk_reason": {"type": "string"},
+        "risky": {"type": "boolean"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["risk_reason", "risky", "tags"],
     "additionalProperties": False,
 }
+
+
+class RiskyContent(Exception):
+    """The post contains nudity or sexual content and must not be published."""
 
 
 def _shrink(data):
@@ -58,13 +80,13 @@ def _shrink(data):
     return base64.standard_b64encode(buf.getvalue()).decode()
 
 
-def suggest(images):
-    """images: raw image bytes. Returns the model's tags, best fit first."""
+def review(images):
+    """images: raw image bytes. Returns the model's tags, best fit first; raises RiskyContent for unsafe posts."""
     import anthropic
 
     content = [
         {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _shrink(b)}}
-        for b in images[:4]
+        for b in images
     ]
     content.append({"type": "text", "text": PROMPT})
     r = anthropic.Anthropic(timeout=90).messages.create(
@@ -73,9 +95,14 @@ def suggest(images):
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
         messages=[{"role": "user", "content": content}],
     )
+    if r.stop_reason == "refusal":
+        raise RiskyContent("model refused to process the image")
     if r.stop_reason != "end_turn":
         raise RuntimeError(f"model stop_reason={r.stop_reason}")
-    return json.loads(next(b.text for b in r.content if b.type == "text"))["tags"]
+    result = json.loads(next(b.text for b in r.content if b.type == "text"))
+    if result["risky"]:
+        raise RiskyContent(result["risk_reason"] or "no reason given")
+    return result["tags"]
 
 
 def clean(tags):
@@ -126,16 +153,12 @@ def fallback():
 
 
 def pick_tags(images):
+    """Tags for the post. Errors from review() propagate on purpose: an unchecked post must not be published."""
+    suggested = review(images)
     env = clean(os.environ.get("TUMBLR_TAGS", "").split(","))
     if env:
         return env
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        return fallback()
-    try:
-        tags = clean(suggest(images))[:CANDIDATES]
-    except Exception as e:
-        print(f"tag suggestion failed, falling back to the static pool: {e!r}", file=sys.stderr)
-        return fallback()
+    tags = clean(suggested)[:CANDIDATES]
     api_key = os.environ.get("TUMBLR_CONSUMER_KEY")
     if api_key:
         tags = rank(tags, api_key)
