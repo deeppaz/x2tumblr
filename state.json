@@ -637,16 +637,6 @@
   ],
   "queue": [
     {
-      "tweet_id": "2137077063081451662",
-      "url": "https://x.com/miniocular/status/2137077063081451662",
-      "images": [
-        {
-          "url": "https://pbs.twimg.com/media/HahsQdxaEAASb5T?format=jpg&name=orig",
-          "ext": "jpg"
-        }
-      ]
-    },
-    {
       "tweet_id": "2137098777441833110",
       "url": "https://x.com/miniocular/status/2137098777441833110",
       "images": [
@@ -3301,6 +3291,10 @@
     {
       "tweet_id": "2136981488356975006",
       "tumblr_id": "837645378925002752"
+    },
+    {
+      "tweet_id": "2137077063081451662",
+      "tumblr_id": "837660491467931648"
     }
   ],
   "blocked": [],
@@ -3909,9 +3903,10 @@
     "da2861f236cd4f92",
     "af8dd440c2f74b32",
     "ccb633cc23993393",
-    "91e619e6679a6992"
+    "91e619e6679a6992",
+    "ffaf2aaa4c115544"
   ],
-  "last_post_at": 1798840884,
+  "last_post_at": 1798855296,
   "risky": [
     {
       "tweet_id": "2133260225226699014",
